@@ -97,16 +97,21 @@ def build_protocol(
 api_version = 3
 name = "meme"
 version = "2.0.2"
-inject = (CONTENT, ARTIFACT_IMPORT, INSTALLED_ASSETS, UI)
+inject = (CONTENT, ARTIFACT_IMPORT, INSTALLED_ASSETS)
 workspace_roots = ("memes",)
 
 
 async def apply(ctx: Context) -> None:
     """注册 Meme 的动态提示、解析器与图片导入贡献。"""
     _ = await ctx.require(INSTALLED_ASSETS).register(ctx, "skills", "skills")
-    await ctx.require(UI).register(
-        ctx, dashboard=lambda: import_module(".dashboard", __package__),
-    )
+
+    # CONTENT.bind() 会持有整轮回复；UI 换代只需撤销管理页面。
+    async def register_dashboard(child: Context) -> None:
+        await child.require(UI).register(
+            child, dashboard=lambda: import_module(".dashboard", __package__),
+        )
+
+    _ = await ctx.inject((UI,), register_dashboard, name="meme-dashboard")
     catalog = MemeCatalog(ctx.workspace_root("memes"))
     artifacts = ctx.require(ARTIFACT_IMPORT)
     _ = await ctx.require(CONTENT).register(
