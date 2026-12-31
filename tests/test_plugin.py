@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import importlib
 import importlib.util
 import json
@@ -326,27 +327,42 @@ async def test_real_manager_keeps_dashboard_and_skill_contributions(
     records = ArtifactStore(workspace / "sessions.db")
     manager = PluginManager(plugin_dirs=[plugin_home], workspace=workspace)
     await manager.load_all()
-    await manager.start_runtime()
-    root = manager.live_root
-    assert root is not None
-    generation = manager.generation("meme")
-    assert generation is not None and generation.fiber is not None
-    async with generation.fiber.context.runtime_scope():
-        assets = root.context.require(INSTALLED_ASSETS)(generation.fiber.context)
-        assert any(
-            asset.category == "skills"
-            and (asset.root_dir / "meme-manage" / "SKILL.md").is_file()
-            for asset in assets
-        )
-    bindings = root.context.require(UI).bindings()
-    assert len(bindings) == 1
-    binding = bindings[0]
-    categories = next(
-        route.endpoint
-        for route in binding.routes
-        if route.path == "/api/dashboard/meme/categories"
-    )()
-    assert categories["categories"][0]["tag"] == "shy"
-    await manager.terminate_all()
-    records.close()
-    log.close()
+    try:
+        # The pinned CI host starts separately; current hosts mount in load_all.
+        if start := getattr(manager, "start_runtime", None):
+            await start()
+        root = manager.live_root
+        assert root is not None
+        generation = manager.generation("meme")
+        assert generation is not None and generation.fiber is not None
+        async with generation.fiber.context.runtime_scope():
+            assets = root.context.require(INSTALLED_ASSETS)(generation.fiber.context)
+            assert any(
+                asset.category == "skills"
+                and (asset.root_dir / "meme-manage" / "SKILL.md").is_file()
+                for asset in assets
+            )
+        old_ui = manager.generation("ui")
+        assert len(root.context.require(UI).bindings()) == 1
+        async with root.context.require(CONTENT).bind() as view:
+            # The UI must finish replacing itself before this reply is released.
+            with (plugin_home / "ui" / "plugin.py").open("a", encoding="utf-8") as file:
+                file.write("\n# dashboard revision B\n")
+            async with asyncio.timeout(10):
+                result = await manager.reconcile_changed(plugin_ids=frozenset({"ui"}))
+                assert result[0]["publication_state"] == "active", result
+            assert manager.generation("ui") is not old_ui
+            assert manager.generation("meme") is generation
+            binding, = root.context.require(UI).bindings()
+            categories = next(
+                route.endpoint
+                for route in binding.routes
+                if route.path == "/api/dashboard/meme/categories"
+            )()
+            assert categories["categories"][0]["tag"] == "shy"
+            _, metadata = await view.decode("测试 <meme:shy>")
+            assert json_value(metadata["meme"])["status"] == "selected"
+    finally:
+        await manager.terminate_all()
+        records.close()
+        log.close()

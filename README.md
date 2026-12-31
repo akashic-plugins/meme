@@ -11,6 +11,8 @@
 - 合法类别没有可用图片时清理标记，返回 `status=missing`，不伪造附件。
 - manifest、类别目录、Dashboard、管理 Skill 和 Web 展示继续由 Meme 拥有。
 
+Dashboard 在独立的 UI 子作用域中注册。UI 换代时只重挂管理页面，无需等待已经绑定表情解析器的回复结束。
+
 Meme 不依赖 Citation。两者可以单独安装，也不依赖注册顺序。
 
 ## 配置
